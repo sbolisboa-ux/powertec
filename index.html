@@ -60,14 +60,51 @@
         break-inside: avoid;
       }
     }
+
+    /* Tela de boot / conexão Supabase */
+    #appBootScreen {
+      position: fixed; inset: 0; z-index: 99999;
+      display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(145deg, #020617 0%, #0f172a 45%, #1e3a5f 100%);
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+    #appBootScreen.boot-done {
+      opacity: 0; visibility: hidden; pointer-events: none;
+    }
+    #appBootScreen .boot-spinner {
+      width: 42px; height: 42px;
+      border: 3px solid rgba(59,130,246,0.25);
+      border-top-color: #3b82f6;
+      border-radius: 50%;
+      animation: bootSpin 0.8s linear infinite;
+    }
+    @keyframes bootSpin { to { transform: rotate(360deg); } }
+    #publicPortal.boot-hidden, #adminApp.boot-hidden {
+      visibility: hidden;
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 antialiased">
 
+  <!-- Tela de carregamento: conecta Supabase e aplica logo/config antes do conteúdo -->
+  <div id="appBootScreen" role="status" aria-live="polite" aria-busy="true">
+    <div class="text-center px-6 max-w-sm">
+      <div class="mx-auto mb-6 h-16 flex items-center justify-center" id="bootLogoBox">
+        <div class="boot-spinner"></div>
+      </div>
+      <h1 class="text-white text-lg font-extrabold tracking-tight mb-1">Powertec</h1>
+      <p id="bootStatusText" class="text-slate-300 text-sm mb-4">Conectando ao banco de dados…</p>
+      <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+        <div id="bootProgressBar" class="h-full bg-blue-500 rounded-full transition-all duration-500" style="width: 12%"></div>
+      </div>
+      <p id="bootStatusDetail" class="text-slate-500 text-xs mt-3">Aguarde enquanto carregamos logomarca e configurações</p>
+    </div>
+  </div>
+
   <!-- =====================================================================
        PORTAL PÚBLICO (TELA INICIAL + SUBPÁGINAS + VITRINE + LOGIN DISCRETO)
   ====================================================================== -->
-  <div id="publicPortal" class="min-h-screen flex flex-col">
+  <div id="publicPortal" class="min-h-screen flex flex-col boot-hidden">
     <!-- Cabeçalho Público -->
     <header class="bg-slate-950 text-white sticky top-0 z-40 border-b border-blue-900/50 shadow-lg">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
@@ -3510,16 +3547,87 @@ Mensagem: ${msg}`);
       if (typeof loadSystemSettingsUI === 'function') loadSystemSettingsUI();
     }
 
-    window.addEventListener('DOMContentLoaded', async () => {
-      applyLogosEverywhere();
-      
-      document.getElementById('currentDateDisplay').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
 
-      setupSignatureCanvas();
-      // Sempre conecta ao Supabase ao abrir a página inicial
-      await initSupabase();
-      refreshAllUI();
-    });
+    function setBootStatus(text, detail, progress) {
+      const t = document.getElementById('bootStatusText');
+      const d = document.getElementById('bootStatusDetail');
+      const p = document.getElementById('bootProgressBar');
+      if (t) t.textContent = text || '';
+      if (d && detail != null) d.textContent = detail;
+      if (p && progress != null) p.style.width = Math.max(0, Math.min(100, progress)) + '%';
+    }
+
+    function finishBootScreen() {
+      const boot = document.getElementById('appBootScreen');
+      const portal = document.getElementById('publicPortal');
+      if (portal) portal.classList.remove('boot-hidden');
+      if (boot) {
+        boot.classList.add('boot-done');
+        boot.setAttribute('aria-busy', 'false');
+        setTimeout(() => { try { boot.remove(); } catch (_) {} }, 500);
+      }
+    }
+
+    async function bootApplication() {
+      const minShow = 650; // evita flash
+      const t0 = Date.now();
+      try {
+        setBootStatus('Conectando ao banco de dados…', 'Inicializando Supabase', 18);
+        const dateEl = document.getElementById('currentDateDisplay');
+        if (dateEl) {
+          dateEl.textContent = new Date().toLocaleDateString('pt-BR', {
+            weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric'
+          });
+        }
+        if (typeof setupSignatureCanvas === 'function') setupSignatureCanvas();
+
+        setBootStatus('Conectando ao banco de dados…', 'Aguardando biblioteca Supabase', 30);
+        // Garante que o script CDN do Supabase já carregou
+        for (let i = 0; i < 40 && !window.supabase; i++) {
+          await new Promise(r => setTimeout(r, 50));
+        }
+        setBootStatus('Conectando ao banco de dados…', 'Autenticando e lendo dados remotos', 45);
+        let ok = false;
+        try {
+          ok = await initSupabase();
+        } catch (e) {
+          console.error(e);
+          ok = false;
+        }
+
+        setBootStatus(
+          ok ? 'Dados sincronizados' : 'Modo local',
+          ok ? 'Aplicando logomarca e configurações do site' : 'Sem conexão — usando dados locais',
+          72
+        );
+
+        // Garante UI com estado (remoto ou local)
+        try { refreshAllUI(); } catch (e) { console.error(e); }
+        try { applyLogosEverywhere(); } catch (e) { console.error(e); }
+
+        // Atualiza logo na própria tela de boot se houver logo oficial
+        const logoUrl = (typeof getOfficialLogoUrl === 'function') ? getOfficialLogoUrl() : '';
+        const bootLogo = document.getElementById('bootLogoBox');
+        if (bootLogo && logoUrl) {
+          bootLogo.innerHTML = `<img src="${logoUrl}" alt="Powertec" class="h-16 w-auto max-w-[220px] object-contain" />`;
+        }
+
+        setBootStatus('Pronto', 'Abrindo o sistema…', 100);
+      } catch (e) {
+        console.error('Falha no boot:', e);
+        setBootStatus('Erro ao carregar', 'Abrindo com dados locais…', 100);
+        try { refreshAllUI(); applyLogosEverywhere(); } catch (_) {}
+      }
+
+      const elapsed = Date.now() - t0;
+      if (elapsed < minShow) {
+        await new Promise(r => setTimeout(r, minShow - elapsed));
+      }
+      finishBootScreen();
+    }
+
+
+    window.addEventListener('DOMContentLoaded', () => { bootApplication(); });
   </script>
 </body>
 </html>
